@@ -3,6 +3,7 @@ import argparse
 import csv
 import math
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
@@ -18,6 +19,7 @@ PRESETS = {
     "medium": dict(layers=6, heads=8, embd=256, block=256, batch=32, dropout=0.2, lr=1e-3, iters=5000),  # ~4.8M
     "large":  dict(layers=6, heads=6, embd=384, block=256, batch=64, dropout=0.2, lr=1e-3, iters=5000),  # ~10.8M
     "xl":     dict(layers=8, heads=8, embd=512, block=256, batch=64, dropout=0.2, lr=6e-4, iters=8000),  # ~25M
+    "xxl":    dict(layers=12, heads=12, embd=768, block=512, batch=16, dropout=0.1, lr=3e-4, iters=10000),  # ~85M
 }
 
 
@@ -46,11 +48,14 @@ def get_batch(data, block_size, batch_size, device):
 
 
 @torch.no_grad()
-def estimate_loss(model, splits, args, device):
+def estimate_loss(model, splits, args, device, amp):
     model.eval()
     out = {}
     for name, data in splits.items():
-        losses = [model(*get_batch(data, args.block, args.batch, device))[1].item() for _ in range(args.eval_iters)]
+        losses = []
+        for _ in range(args.eval_iters):
+            with amp():
+                losses.append(model(*get_batch(data, args.block, args.batch, device))[1].item())
         out[name] = sum(losses) / len(losses)
     model.train()
     return out
@@ -89,7 +94,15 @@ def main():
     cfg = Config(vocab_size=len(tok.chars), block_size=args.block, n_layer=args.layers,
                  n_head=args.heads, n_embd=args.embd, dropout=args.dropout)
     model = GPT(cfg).to(device)
-    print(f"size {args.size}: {model.num_params() / 1e6:.2f}M parameters, vocab {cfg.vocab_size}, training on {device}")
+    # half precision on NVIDIA GPUs: roughly 2-3x faster and half the memory
+    use_amp = device == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
+    def amp():
+        return torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
+
+    print(f"size {args.size}: {model.num_params() / 1e6:.2f}M parameters, vocab {cfg.vocab_size}, "
+          f"training on {device}{' with mixed precision' if use_amp else ''}")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.1)
 
     out_dir = ROOT / "out"
@@ -101,7 +114,7 @@ def main():
         log.writerow(["step", "train_loss", "val_loss"])
         for step in range(args.iters + 1):
             if step % args.eval_every == 0 or step == args.iters:
-                losses = estimate_loss(model, splits, args, device)
+                losses = estimate_loss(model, splits, args, device, amp)
                 log.writerow([step, f"{losses['train']:.4f}", f"{losses['val']:.4f}"])
                 f.flush()
                 print(f"step {step:5d}  train {losses['train']:.3f}  val {losses['val']:.3f}  ({time.time() - start:.0f}s)")
@@ -113,11 +126,14 @@ def main():
                 break
             for group in opt.param_groups:
                 group["lr"] = lr_at(step, args.lr, args.iters)
-            _, loss = model(*get_batch(splits["train"], args.block, args.batch, device))
+            with amp():
+                _, loss = model(*get_batch(splits["train"], args.block, args.batch, device))
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)  # so clipping sees the real gradient sizes
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            scaler.step(opt)
+            scaler.update()
 
     print(f"best val loss {best:.3f}, saved to {out_dir / 'ckpt.pt'}")
 

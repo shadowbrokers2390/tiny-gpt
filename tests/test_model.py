@@ -48,7 +48,7 @@ def test_generate_length():
 
 
 def test_preset_sizes():
-    expected_millions = {"small": 0.82, "medium": 4.82, "large": 10.77, "xl": 25.38}
+    expected_millions = {"small": 0.82, "medium": 4.82, "large": 10.77, "xl": 25.38, "xxl": 85.50}
     for name, p in PRESETS.items():
         cfg = Config(vocab_size=65, block_size=p["block"], n_layer=p["layers"], n_head=p["heads"], n_embd=p["embd"])
         millions = GPT(cfg).num_params() / 1e6

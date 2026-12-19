@@ -1,6 +1,8 @@
 # tiny-gpt
 
-A GPT-style language model written from scratch in PyTorch, in four sizes from 0.8 million to 25 million parameters. It reads text one character at a time and learns to predict the next character. Train it on Shakespeare and it writes new, fake Shakespeare. Train it on any text file and it learns to imitate that instead.
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/shadowbrokers2390/tiny-gpt/blob/main/colab.ipynb)
+
+A GPT-style language model written from scratch in PyTorch, in sizes from under 1 million to 85 million parameters. It reads text one character at a time and learns to predict the next character. Train it on Shakespeare and it writes new, fake Shakespeare. Train it on any text file and it learns to imitate that instead.
 
 It's the same kind of model as ChatGPT, just thousands of times smaller.
 
@@ -39,18 +41,33 @@ The loss for every checkpoint is saved in `out/log.csv`, so you can plot the tra
 python train.py --size large
 ```
 
-| Size | Parameters | Layers | Heads | Embedding | Context | Where to train |
-|---|---|---|---|---|---|---|
-| `small` (default) | 0.8M | 4 | 4 | 128 | 128 chars | Laptop CPU, 10–30 min |
-| `medium` | 4.8M | 6 | 8 | 256 | 256 chars | Laptop CPU, a few hours, or a GPU |
-| `large` | 10.8M | 6 | 6 | 384 | 256 chars | NVIDIA GPU, about 15 min |
-| `xl` | 25.4M | 8 | 8 | 512 | 256 chars | NVIDIA GPU, plus more data |
+| Size | Parameters* | Layers | Heads | Embedding | Context | Dataset | Where to train |
+|---|---|---|---|---|---|---|---|
+| `small` (default) | 0.8M | 4 | 4 | 128 | 128 chars | shakespeare | Laptop CPU, 10–30 min |
+| `medium` | 4.8M | 6 | 8 | 256 | 256 chars | shakespeare | Laptop CPU in a few hours, or a GPU |
+| `large` | 10.8M | 6 | 6 | 384 | 256 chars | shakespeare or enwik8 | GPU |
+| `xl` | 25.4M | 8 | 8 | 512 | 256 chars | enwik8 | GPU |
+| `xxl` | 85.5M | 12 | 12 | 768 | 512 chars | enwik8 | GPU, about an hour or more on a free T4 |
 
-No NVIDIA GPU? Google Colab gives you one for free: upload this folder to a notebook and run the same commands there.
+\*With the Shakespeare character set. enwik8 has a few thousand different characters, which adds a few million parameters to the embedding.
 
-Bigger isn't automatically better. Tiny Shakespeare is only about 1 MB of text, so `large` is about the biggest that helps. Past that, the model starts memorizing the training text instead of learning from it. You can see this in `out/log.csv` when the training loss keeps falling but the validation loss starts rising. For `xl`, train on several MB of text.
+Bigger only helps with enough text. Tiny Shakespeare is about 1 MB, so past `large` the model starts memorizing it instead of learning. You can see this in `out/log.csv` when the training loss keeps falling but the validation loss starts rising. For `xl` and `xxl`, use enwik8, the first 100 MB of English Wikipedia:
 
-Training slowly lowers the learning rate after a short warm-up, which keeps the bigger models stable.
+```powershell
+python prepare.py --dataset enwik8
+```
+
+Training slowly lowers the learning rate after a short warm-up, which keeps the bigger models stable. On an NVIDIA GPU it also trains in half precision, which is about 2–3 times faster and uses half the memory.
+
+## Free GPU
+
+Click **Open in Colab** at the top. In Colab:
+
+1. **Runtime → Change runtime type → T4 GPU.**
+2. Set the size and dataset in the settings cell.
+3. **Runtime → Run all.**
+
+It trains, plots the loss curve, writes a sample and downloads the model. Free sessions disconnect after a while, so for `xxl` you may need to lower `ITERS`. Kaggle notebooks are another free option, with about 30 GPU hours a week.
 
 ## Train it on your own text
 
